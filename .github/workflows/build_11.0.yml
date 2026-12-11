@@ -1,0 +1,507 @@
+# PUSH_NUGET : (Y/N) 필요에 따라 수동으로 제어할 수 있습니다.
+# UPLOAD_MODULE : (Y/N) 필요에 따라 수동으로 제어할 수 있습니다.
+
+# Type1-a) Module
+#   NAMESPACE
+
+# Type1-b) Module runs-on 윈도우 os (MetaFrm.RemoteDesktop.Control)
+#   NAMESPACE
+#   RUNS_ON : windows-latest
+
+# Type1-c) Module runs-on 윈도우 os (MetaFrm.Maui.Essentials)
+#   NAMESPACE
+#   RUNS_ON : windows-latest
+#   UPLOAD_MODULE : N (MetaFrm.Maui.Essentials는 업로드를 수동으로 함)
+
+# Type2) MAIU App
+#   MAUI_ANDROID : Y
+#   MAUI_WINDOWS : Y/N
+#   NAMESPACE
+#   PUSH_NUGET : N
+#   RUNS_ON : windows-latest
+#   UPLOAD_MODULE : N
+
+# Type3) 사용자 화면
+#   DEPLOY_ZIP : (MetaFrmManagementUploader, MetaFrmBarcodeScannerUploader, MetaFrmAutoKingUploader, MetaFrmMultiRemoteDesktopUploader, MetaFrmLoanUploader)
+#   NAMESPACE
+#   PUSH_NUGET : N
+
+# Type4) IIS 배포
+#   DEPLOY_NAME
+#   DEPLOY_PATH
+#   DEPLOY_RUNNER_LABEL
+#   NAMESPACE
+#   PUSH_NUGET : N
+#   SITE_APPPOOL
+#   UPLOAD_MODULE : N
+
+# Type5) ClickOnce
+#   ASSEMBLY_NAME
+#   DEPLOY_NAME
+#   DEPLOY_PATH
+#   DEPLOY_RUNNER_LABEL
+#   MSBUILD_PATH : C:\"Program Files (x86)"\"Microsoft Visual Studio"\18\BuildTools\MSBuild\Current\Bin\msbuild
+#   NAMESPACE
+#   PUBLISH_PATH : C:\actions-runner\_work
+#   PUSH_NUGET : N
+#   RUNS_ON : windows-latest
+#   SITE_APPPOOL
+#   UPLOAD_MODULE : N
+
+# Type6) IIS Zip 배포 (UploadModule, Uploader)
+#   DEPLOY_RUNNER_LABEL
+#   DEPLOY_ZIP : (MetaFrmManagementUploader, MetaFrmBarcodeScannerUploader, MetaFrmAutoKingUploader, MetaFrmMultiRemoteDesktopUploader, MetaFrmLoanUploader)
+#   NAMESPACE
+#   PUSH_NUGET : N
+#   UPLOAD_MODULE : N
+
+name: build
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+env:
+  DLL_ID: ${{ secrets.DLL_ID }} # 사용자 화면 DLL ID가 기본 값이고 없으면 .net 버전별 모듈 DLL_ID를 사용합니다.
+  COMPLETED_MESSAGE: "CI/CD Failed !!"
+  METAFRM_UPLOADMODULE: "MetaFrameworkManagementSystemUploadModule" # 업로드모듈이 기본이고 개별 프로젝트 업로더를 사용하려면 DEPLOY_ZIP에 업로더를 지정합니다.
+  UPLOADMODULE_ACCESSKEY: ${{secrets.METAFRM_UPLOADMODULE_ACCESSKEY}} # 업로드모듈의 AccessKey이고 개별 프로젝트 업로더는 METAFRM_UPLOADER_KEY를 사용합니다.
+  UPLOAD_MODULE: ${{ vars.UPLOAD_MODULE || 'Y' }} # 빌드한 모듈을 업로드할지 여부를 제어합니다. (Y/N) 필요에 따라 수동으로 제어할 수 있습니다.
+  PUSH_NUGET: ${{ vars.PUSH_NUGET || 'Y' }} # 빌드한 모듈을 NuGet에 업로드할지 여부를 제어합니다. (Y/N) 필요에 따라 수동으로 제어할 수 있습니다.
+
+jobs:
+  build:
+    # vars.RUNS_ON 지정이 없다면 ubuntu-latest에서 빌드합니다. (windows-latest, ubuntu-latest, macos-latest)
+    # Type1-b, Type1-c, Type2, Type5는 vars.RUNS_ON에 windows-latest를 지정해야 합니다.
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
+
+    # Nuget 로그인의 NUGET_API_KEY를 읽고 쓰기 위한 권한을 부여합니다.
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v7
+  
+    # build_10.0.yml 파일 이름에서 net 버전을 추출하여 NET_VERSION 환경 변수에 설정합니다.
+    - name: Extract .NET version from workflow file name
+      shell: pwsh
+      run: |
+        $workflowFile = "${{ github.workflow_ref }}".Split('@')[0].Split('/')[-1]
+
+        if ($workflowFile -match '_(\d+)\.0\.ya?ml$') {
+          $netVersion = $Matches[1]
+          Write-Host "NET_VERSION=$netVersion"
+
+          "NET_VERSION=$netVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
+        else {
+          Write-Error "Cannot extract .NET version from workflow file: $workflowFile"
+          exit 1
+        }
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "${{env.NET_VERSION}}.0.x"
+
+    # 사용자 화면인 경우에(env.DLL_ID에 값이 있음) METAFRM_UPLOADMODULE을 vars.DEPLOY_ZIP에서 가져오고 UPLOADMODULE_ACCESSKEY값을 개발 프로젝트의 METAFRM_UPLOADER_KEY로 설정합니다.
+    # Type3 사용자 화면은 vars.DEPLOY_ZIP에 업로더를 지정하고 METAFRM_UPLOADER_KEY를 secrets에 설정해야 합니다.
+    - name: Change METAFRM_UPLOADMODULE
+      shell: pwsh
+      if: ${{ env.DLL_ID != '' && env.DLL_ID != '0' }}
+      run: |
+        "METAFRM_UPLOADMODULE=${{vars.DEPLOY_ZIP}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "UPLOADMODULE_ACCESSKEY=${{secrets.METAFRM_UPLOADER_KEY}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    # temp 폴더 생성, DLL_ID의 값을 .NET 버전별 모듈 DLL_ID로(버전별로 지정 된게 없으면 env.DLL_ID를 사용-사용자 화면 DLL ID) 변경하고 .NET 버전을 검증합니다.
+    - name: mkdir temp, Change DLL_ID, Validate .NET version
+      shell: pwsh
+      run: |
+        mkdir -p temp
+        switch (${{env.NET_VERSION}}) {
+          '10' {
+            "DLL_ID=${{ secrets.DLL_ID_10 || env.DLL_ID}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            break
+          }
+          '11' {
+            "DLL_ID=${{ secrets.DLL_ID_11 || env.DLL_ID}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            break
+          }
+          default {
+            "COMPLETED_MESSAGE=Unsupported .NET version: ${{env.NET_VERSION}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 1
+          }
+        }
+
+
+    # DLL_PATH 지정, Upload Module 다운로드, Upload Module 압축 해제, MAUI Workload 설치 (Windows)
+    # Type1-b, Type1-c, Type2, Type5는 windows-latest
+    - name: DLL_PATH, Download Upload Module, Unzip, Install MAUI Workload (Windows)
+      shell: pwsh
+      if: runner.os == 'Windows'
+      run: |
+        # vars.DEPLOY_ZIP이 없으면 Windows용 DLL 경로를 지정하고, 있으면 일반 DLL 경로를 지정합니다.
+        "DLL_PATH=net${{env.NET_VERSION}}/bin/Release/net${{env.NET_VERSION}}.0${{ vars.DEPLOY_ZIP == '' && '-windows' || '' }}/${{vars.NAMESPACE}}.dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        powershell -Command "Invoke-WebRequest -Uri 'https://download.metafrm.net/github/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip' -OutFile 'temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip'"
+        powershell -Command "Expand-Archive -Path 'temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip' -DestinationPath 'temp' -Force"
+        dotnet workload install maui --ignore-failed-sources
+
+    # DLL_PATH 지정, Upload Module 다운로드, Upload Module 압축 해제 (Non-Windows)
+    - name: Change DLL_PATH, Download Upload Module, Unzip (Non-Windows)
+      shell: pwsh
+      if: runner.os != 'Windows'
+      run: |
+        "DLL_PATH=net${{env.NET_VERSION}}/bin/Release/net${{env.NET_VERSION}}.0/${{vars.NAMESPACE}}.dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        wget -q "https://download.metafrm.net/github/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip" -O "temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip"
+        unzip -q "temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip" -d temp
+
+
+    # .NET 프로젝트의 종속성을 복원합니다.
+    - name: Restore dependencies
+      shell: pwsh
+      run: |
+        dotnet restore "net${{env.NET_VERSION}}"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Restore dependencies Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # .NET 프로젝트를 Release 모드로 빌드하고 테스트를 실행합니다. MAUI_ANDROID, MAUI_WINDOWS 환경 변수가 설정되어 있지 않으면 일반 .NET 프로젝트를 빌드하고 테스트합니다.
+    # Type1-a, Type1-b, Type1-c, Type3, Type4, Type5, Type6 일 경우에 MAUI_ANDROID, MAUI_WINDOWS 환경 변수가 설정되어 있지 않아서 일반 .NET 프로젝트를 빌드하고 테스트합니다.
+    - name: Build Release, Test
+      shell: pwsh
+      if: ${{ vars.MAUI_ANDROID == '' && vars.MAUI_WINDOWS == '' }}
+      run: |
+        dotnet build "net${{env.NET_VERSION}}" -c Release --no-restore -v minimal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Build Release Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet test "net${{env.NET_VERSION}}" -c Release --no-build --verbosity normal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Test Release Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # .NET MAUI Android 프로젝트를 Release 모드로 빌드하고 테스트를 실행합니다.
+    # Type2 일 경우에 MAUI_ANDROID 환경 변수가 설정되어 있어서 .NET MAUI Android 프로젝트를 빌드하고 테스트합니다.
+    - name: Build Release android, Test android
+      shell: pwsh
+      if: ${{ vars.MAUI_ANDROID == 'Y' }}
+      run: |
+        dotnet build "${{env.PROJECT_PATH}}" -f net${{env.NET_VERSION}}.0-android -c Release --no-restore -v minimal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Build Release Fail (net${{env.NET_VERSION}}.0-android) !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet dotnet test "${{env.PROJECT_PATH}}" -f net${{env.NET_VERSION}}.0-android -c Release --no-build --verbosity normal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Test Release Fail (net${{env.NET_VERSION}}.0-android) !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # .NET MAUI Windows 프로젝트를 Release 모드로 빌드하고 테스트를 실행합니다.
+    # Type2 일 경우에 MAUI_WINDOWS 환경 변수가 설정되어 있어서 .NET MAUI Windows 프로젝트를 빌드하고 테스트합니다.
+    - name: Build Release windows, Test windows
+      shell: pwsh
+      if: ${{ vars.MAUI_WINDOWS == 'Y' }}
+      run: |
+        dotnet build "${{env.PROJECT_PATH}}" -f net${{env.NET_VERSION}}.0-windows10.0.19041.0 -c Release --no-restore -v minimal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Build Release Fail (net${{env.NET_VERSION}}.0-windows10.0.19041.0) !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet dotnet test "${{env.PROJECT_PATH}}" -f net${{env.NET_VERSION}}.0-windows10.0.19041.0 -c Release --no-build --verbosity normal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Test Release Fail (net${{env.NET_VERSION}}.0-windows10.0.19041.0) !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+
+
+    # NuGet 로그인 (OIDC -> 임시 API 키)
+    - name: NuGet login (OIDC -> temp API key)
+      uses: NuGet/login@v1
+      id: login
+      if: ${{ env.PUSH_NUGET == 'Y' && github.ref == 'refs/heads/master' }}
+      with:
+        user: ${{secrets.NUGET_USER}}
+    # NuGet 패키지 생성 및 업로드
+    - name: Pack nugets, Push to NuGet
+      shell: pwsh
+      if: ${{ env.PUSH_NUGET == 'Y' && github.ref == 'refs/heads/master' }}
+      run: |
+        dotnet pack "net${{env.NET_VERSION}}" -c Release --no-build --output .
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Pack nugets Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet nuget push "*.nupkg" --api-key ${{steps.login.outputs.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Push to NuGet Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+
+
+    # 모듈을 업로드합니다.
+    # Type1-a, Type1-b, Type3 일 경우에 UPLOAD_MODULE 환경 변수가 Y로 설정되어 있어서 모듈을 업로드합니다.
+    - name: Upload Module
+      shell: pwsh
+      if: ${{ env.UPLOAD_MODULE == 'Y' && github.ref == 'refs/heads/master' }}
+      run: |
+        dotnet "temp/${{env.METAFRM_UPLOADMODULE}}.dll" "${{env.UPLOADMODULE_ACCESSKEY}}" "${{github.event.pusher.email}}^${{secrets.PASSWORD}}" "upload" ${{env.DLL_ID}} "${{env.DLL_PATH}}" "${{vars.NAMESPACE}}"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=Upload Module Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+
+
+    # 완료 메시지를 설정합니다.
+    - name: Completed message
+      shell: pwsh
+      if: success()
+      run: |
+        "COMPLETED_MESSAGE=CI/CD Completed !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    # 완료 메시지를 업로드 모듈에 전송(push)합니다.
+    - name: Completed
+      continue-on-error: true
+      shell: pwsh
+      if: ${{ always() && github.ref == 'refs/heads/master' }}
+      run: dotnet "temp/${{env.METAFRM_UPLOADMODULE}}.dll" "${{env.UPLOADMODULE_ACCESSKEY}}" "${{github.event.pusher.email}}^${{secrets.PASSWORD}}" "notification" "${{env.COMPLETED_MESSAGE}}" "${{env.DLL_PATH}}" "${{vars.NAMESPACE}}"
+
+
+  # Actions Runners를 실행 합니다.
+  # vars.DEPLOY_RUNNER_LABEL값이 있으면 해당 라벨의 Runner에서 배포 작업을 수행합니다.
+  # (배포 작업은 빌드 작업이 성공해야 실행됩니다.)
+  # Type4, Type5, Type6 일 경우에 vars.DEPLOY_RUNNER_LABEL값이 있어서 해당 라벨의 Runner에서 배포 작업을 수행합니다.
+  Deploy:
+    name: ${{vars.DEPLOY_RUNNER_LABEL}}
+    needs: [build]
+    if: ${{ vars.DEPLOY_RUNNER_LABEL != '' }}
+    runs-on:
+      group: Default
+      labels: ${{vars.DEPLOY_RUNNER_LABEL}}
+
+    steps:
+    - uses: actions/checkout@v7
+  
+    # build_10.0.yml 파일 이름에서 net 버전을 추출하여 NET_VERSION 환경 변수에 설정합니다.
+    - name: Extract .NET version from workflow file name
+      run: |
+        $workflowFile = "${{ github.workflow_ref }}".Split('@')[0].Split('/')[-1]
+
+        if ($workflowFile -match '_(\d+)\.0\.ya?ml$') {
+          $netVersion = $Matches[1]
+          Write-Host "NET_VERSION=$netVersion"
+
+          "NET_VERSION=$netVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
+        else {
+          Write-Error "Cannot extract .NET version from workflow file: $workflowFile"
+          exit 1
+        }
+    
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "${{env.NET_VERSION}}.0.x"
+
+    # Sleep 시간을 주기 위해서 사용
+    - name: current-time
+      uses: josStorer/get-current-time@v2
+      id: current-time
+      with:
+          format: YYYY-MM-DD_HHmmss
+          utcOffset: "+09:00"
+      if: always()
+
+    # temp 폴더 생성, Upload Module 다운로드, Upload Module 압축 해제, Upload Module zip 파일 이름
+    - name: mkdir temp, Download Upload Module, Unzip
+      run: |
+        mkdir -p temp
+        powershell -Command "Invoke-WebRequest -Uri 'https://download.metafrm.net/github/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip' -OutFile 'temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip'"
+        powershell -Command "Expand-Archive -Path 'temp/${{env.METAFRM_UPLOADMODULE}}${{env.NET_VERSION}}.0.zip' -DestinationPath 'temp' -Force"
+        "METAFRM_UPLOADMODULE_ZIP=${{vars.DEPLOY_ZIP}}${{env.NET_VERSION}}.0.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        # METAFRM_UPLOADMODULE_ZIP 은 DEPLOY_ZIP에 값이 있을때만 필요합니다.
+
+        
+    # .NET 프로젝트의 종속성을 복원합니다.
+    # .NET 프로젝트를 Release 모드로 빌드하고 테스트를 실행합니다.
+    - name: Restore dependencies, Build Release, Test Release
+      run: |
+        dotnet restore "net${{env.NET_VERSION}}"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Restore dependencies Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet build "net${{env.NET_VERSION}}" -c Release --no-restore -v minimal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Build Release Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        dotnet test "net${{env.NET_VERSION}}" -c Release --no-build --verbosity normal
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Test Release Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+
+    # IIS 배포를 위해 기존 배포 파일을 백업합니다. (DEPLOY_ZIP이 없을 때만 실행)
+    # Type4, Type5 일 경우에 vars.DEPLOY_ZIP값이 없어서 IIS 배포를 위해 기존 배포 파일을 백업합니다.
+    - name: Backup
+      if: vars.DEPLOY_ZIP == ''
+      run: |
+        xcopy /s "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\*" "${{vars.DEPLOY_PATH}}\${{steps.current-time.outputs.formattedTime}}_${{vars.DEPLOY_NAME}}\*"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Backup Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # DEPLOY_ZIP이 없으면 배포를 위해 publish 빌드 합니다.
+    # Type4, Type5 일 경우에 vars.DEPLOY_ZIP값이 없어서 IIS 배포를 위해 publish 빌드 합니다.
+    - name: Publish
+      if: vars.DEPLOY_ZIP == '' && vars.MSBUILD_PATH == '' && vars.PUBLISH_PATH == ''
+      run: |
+        dotnet publish "net${{env.NET_VERSION}}" -c Release
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Publish Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # DEPLOY_ZIP이 없으면 ClickOnce 배포(윈도우, Arm)를 위해 publish 빌드 합니다.
+    # Type5 일 경우에 vars.DEPLOY_ZIP값이 없고 vars.MSBUILD_PATH와 vars.PUBLISH_PATH값이 있어서 ClickOnce 배포(윈도우, Arm)를 위해 publish 빌드 합니다.
+    - name: Publish ClickOnce
+      if: vars.DEPLOY_ZIP == '' && vars.MSBUILD_PATH != '' && vars.PUBLISH_PATH != ''
+      run: |
+        if (Test-Path ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish) {RD ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish -Recurse}
+        ${{vars.MSBUILD_PATH}} net${{env.NET_VERSION}} /target:publish /p:PublishProfile=Properties\PublishProfiles\ClickOnceProfile.pubxml /p:PublishDir="${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish\"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Publish Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        if (Test-Path ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish) {RD ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish -Recurse}
+        ${{vars.MSBUILD_PATH}} net${{env.NET_VERSION}} /target:publish /p:PublishProfile=Properties\PublishProfiles\ClickOnceProfileArm.pubxml /p:PublishDir="${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish\"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Publish Arm Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # IIS 배포를 위해 기존 IIS 사이트와 앱풀을 중지하고 1초간 대기합니다. (DEPLOY_ZIP이 없을 때만 실행)
+    # Type4, Type5 일 경우에 vars.DEPLOY_ZIP값이 없어서 IIS 배포를 위해 기존 IIS 사이트와 앱풀을 중지하고 1초간 대기합니다.
+    - name: IIS stop, Sleep for 1 seconds
+      if: vars.DEPLOY_ZIP == ''
+      run: |
+        $siteState = & C:\Windows\system32\inetsrv\appcmd list site /name:"${{vars.SITE_APPPOOL}}" /text:state
+        if ($siteState -eq 'Started') {
+          C:\Windows\system32\inetsrv\appcmd stop site "${{vars.SITE_APPPOOL}}"
+          if ($LASTEXITCODE -ne 0) {
+            "COMPLETED_MESSAGE=[Self-hosted] IIS site stop Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 1
+          }
+        }
+        $appPoolState = & C:\Windows\system32\inetsrv\appcmd list apppool /name:"${{vars.SITE_APPPOOL}}" /text:state
+        if ($appPoolState -eq 'Started') {
+          C:\Windows\system32\inetsrv\appcmd stop apppool "${{vars.SITE_APPPOOL}}"
+          if ($LASTEXITCODE -ne 0) {
+            "COMPLETED_MESSAGE=[Self-hosted] IIS apppool stop Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 1
+          }
+        }
+        Start-Sleep -Seconds 1
+    # IIS 배포를 위해 publish 빌드한 파일을 지정된 경로로 복사합니다. (DEPLOY_ZIP이 없고 MSBUILD_PATH와 PUBLISH_PATH가 없는 경우에만 실행)
+    # Type4, Type5 일 경우에 vars.DEPLOY_ZIP값이 없고 vars.MSBUILD_PATH와 vars.PUBLISH_PATH값이 없어서 IIS 배포를 위해 publish 빌드한 파일을 지정된 경로로 복사합니다.
+    - name: Deploy to IIS
+      if: vars.DEPLOY_ZIP == '' && vars.MSBUILD_PATH == '' && vars.PUBLISH_PATH == ''
+      run: |
+        xcopy /s /y "net${{env.NET_VERSION}}\bin\Release\net${{env.NET_VERSION}}.0\publish\*" "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Deploy to IIS Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # IIS ClickOnce 배포를 위해 publish 빌드(윈도우, Arm)한 파일을 지정된 경로로 복사합니다. (DEPLOY_ZIP이 없고 MSBUILD_PATH와 PUBLISH_PATH가 있는 경우에만 실행)
+    # Type5 일 경우에 vars.DEPLOY_ZIP값이 없고 vars.MSBUILD_PATH와 vars.PUBLISH_PATH값이 있어서 IIS ClickOnce 배포를 위해 publish 빌드(윈도우, Arm)한 파일을 지정된 경로로 복사합니다.
+    - name: Deploy to IIS ClickOnce
+      if: vars.DEPLOY_ZIP == '' && vars.MSBUILD_PATH != '' && vars.PUBLISH_PATH != ''
+      run: |
+        if (Test-Path "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\Application Files") {RD "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\Application Files" -Recurse}
+        mkdir "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\Application Files"
+        xcopy /s /y "${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish\Application Files\*" "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\Application Files"
+        xcopy /s /y "${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish\${{vars.ASSEMBLY_NAME}}.application" "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}"
+        # if (Test-Path ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish) {RD ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}_publish -Recurse}
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Deploy to IIS Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        if (Test-Path "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\arm\Application Files") {RD "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\arm\Application Files" -Recurse}
+        mkdir "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\arm\Application Files"
+        xcopy /s /y "${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish\Application Files\*" "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\Arm\Application Files"
+        xcopy /s /y "${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish\${{vars.ASSEMBLY_NAME}}.application" "${{vars.DEPLOY_PATH}}\${{vars.DEPLOY_NAME}}\arm"
+        # if (Test-Path ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish) {RD ${{vars.PUBLISH_PATH}}\${{vars.NAMESPACE}}_net${{env.NET_VERSION}}Arm_publish -Recurse}
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Deploy Arm to IIS Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+    # 중지된 IIS 사이트와 앱풀을 시작합니다. (DEPLOY_ZIP이 없을 때만 실행)
+    # Type4, Type5 일 경우에 vars.DEPLOY_ZIP값이 없어서 중지된 IIS 사이트와 앱풀을 시작합니다.
+    - name: IIS start
+      if: vars.DEPLOY_ZIP == ''
+      run: |
+        $appPoolState = & C:\Windows\system32\inetsrv\appcmd list apppool /name:"${{vars.SITE_APPPOOL}}" /text:state
+        if ($appPoolState -eq 'Stopped') {
+          C:\Windows\system32\inetsrv\appcmd start apppool "${{vars.SITE_APPPOOL}}"
+          if ($LASTEXITCODE -ne 0) {
+            "COMPLETED_MESSAGE=[Self-hosted] IIS apppool start Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 1
+          }
+        }
+        $siteState = & C:\Windows\system32\inetsrv\appcmd list site /name:"${{vars.SITE_APPPOOL}}" /text:state
+        if ($siteState -eq 'Stopped') {
+          C:\Windows\system32\inetsrv\appcmd start site "${{vars.SITE_APPPOOL}}"
+          if ($LASTEXITCODE -ne 0) {
+            "COMPLETED_MESSAGE=[Self-hosted] IIS site start Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 1
+          }
+        }
+
+
+    # DEPLOY_ZIP이 있으면 빌드한 Upload Module을 zip으로 압축하고 지정된 경로로 복사합니다.
+    # Type6 일 경우에 vars.DEPLOY_ZIP값이 있어서 빌드한 Upload Module을 zip으로 압축하고 지정된 경로로 복사합니다.
+    - name: Zip, Copy
+      if: vars.DEPLOY_ZIP != ''
+      run: |
+        cd net${{env.NET_VERSION}}\bin\Release\net${{env.NET_VERSION}}.0
+        try {
+          $sourcePath = (Get-Location).Path
+          $zipPath = Join-Path $sourcePath '${{env.METAFRM_UPLOADMODULE_ZIP}}'
+          if (Test-Path $zipPath) {
+            Remove-Item $zipPath -Force
+          }
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $files = Get-ChildItem -Path $sourcePath -File -Recurse -Force | Where-Object { $_.FullName -ne $zipPath }
+          $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+          try {
+            foreach ($file in $files) {
+              $entryName = $file.FullName.Substring($sourcePath.Length + 1).Replace('\', '/')
+              [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+          } finally {
+            $archive.Dispose()
+          }
+        } catch {
+          Write-Error $_
+          "COMPLETED_MESSAGE=[Self-hosted] Zip Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+        cd ..\..\..\..\
+        xcopy /y "net${{env.NET_VERSION}}\bin\Release\net${{env.NET_VERSION}}.0\${{env.METAFRM_UPLOADMODULE_ZIP}}" "C:\metafrm.net\download\github\*"
+        if ($LASTEXITCODE -ne 0) {
+          "COMPLETED_MESSAGE=[Self-hosted] Copy Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          exit 1
+        }
+
+
+    # 완료 메시지를 설정합니다.
+    - name: Completed message
+      if: success()
+      run: |
+        "COMPLETED_MESSAGE=[Self-hosted] CI/CD Completed !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    # 완료 메시지를 업로드 모듈에 전송(push)합니다.
+    - name: Completed
+      continue-on-error: true
+      if: ${{ always() && github.ref == 'refs/heads/master' }}
+      run: dotnet "temp/${{env.METAFRM_UPLOADMODULE}}.dll" "${{env.UPLOADMODULE_ACCESSKEY}}" "${{github.event.pusher.email}}^${{secrets.PASSWORD}}" "notification" "${{env.COMPLETED_MESSAGE}}" "net${{env.NET_VERSION}}/bin/Release/net${{env.NET_VERSION}}.0/${{vars.NAMESPACE}}.dll" "${{vars.NAMESPACE}}"

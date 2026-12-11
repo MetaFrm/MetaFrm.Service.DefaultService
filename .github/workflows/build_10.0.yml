@@ -110,7 +110,7 @@ jobs:
     # Type3 사용자 화면은 vars.DEPLOY_ZIP에 업로더를 지정하고 METAFRM_UPLOADER_KEY를 secrets에 설정해야 합니다.
     - name: Change METAFRM_UPLOADMODULE
       shell: pwsh
-      if: ${{ env.DLL_ID != '' }}
+      if: ${{ env.DLL_ID != '' && env.DLL_ID != '0' }}
       run: |
         "METAFRM_UPLOADMODULE=${{vars.DEPLOY_ZIP}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "UPLOADMODULE_ACCESSKEY=${{secrets.METAFRM_UPLOADER_KEY}}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -463,7 +463,7 @@ jobs:
     - name: Zip, Copy
       if: vars.DEPLOY_ZIP != ''
       run: |
-        cd net10\bin\Release\net10.0
+        cd net${{env.NET_VERSION}}\bin\Release\net${{env.NET_VERSION}}.0
         try {
           $sourcePath = (Get-Location).Path
           $zipPath = Join-Path $sourcePath '${{env.METAFRM_UPLOADMODULE_ZIP}}'
@@ -488,7 +488,7 @@ jobs:
           exit 1
         }
         cd ..\..\..\..\
-        xcopy /y "net10\bin\Release\net10.0\${{env.METAFRM_UPLOADMODULE_ZIP}}" "C:\metafrm.net\download\github\*"
+        xcopy /y "net${{env.NET_VERSION}}\bin\Release\net${{env.NET_VERSION}}.0\${{env.METAFRM_UPLOADMODULE_ZIP}}" "C:\metafrm.net\download\github\*"
         if ($LASTEXITCODE -ne 0) {
           "COMPLETED_MESSAGE=[Self-hosted] Copy Fail !!" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           exit 1

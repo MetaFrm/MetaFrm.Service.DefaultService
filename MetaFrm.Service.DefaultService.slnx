@@ -2,6 +2,13 @@
   <Folder Name="/.github/" />
   <Folder Name="/.github/workflows/">
     <File Path=".github/workflows/build_10.0.yml" />
+    <File Path=".github/workflows/build_11.0.yml" />
+  </Folder>
+  <Folder Name="/net10/">
+    <Project Path="net10/MetaFrm.Service.DefaultService(net10.0).csproj" />
+  </Folder>
+  <Folder Name="/net11/">
+    <Project Path="net11/MetaFrm.Service.DefaultService(net11.0).csproj" />
   </Folder>
   <Folder Name="/src/">
     <File Path="src/DefaultService.cs" />
@@ -12,5 +19,4 @@
     <File Path="LICENSE" />
     <File Path="README.md" />
   </Folder>
-  <Project Path="net10/MetaFrm.Service.DefaultService(net10.0).csproj" />
 </Solution>
